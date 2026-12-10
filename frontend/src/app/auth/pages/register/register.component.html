@@ -1,0 +1,177 @@
+<div class="register-container">
+  <button type="button" class="floating-theme-btn" (click)="toggleTheme()">
+    {{ isDark ? '☀️ Light' : '🌙 Dark' }}
+  </button>
+
+  <div class="register-wrapper">
+    <div class="register-header">
+      <button (click)="goBack()" class="back-btn" type="button">← Back to Login</button>
+      <div class="header-content">
+        <div class="logo">📋</div>
+        <h1>Account Registration</h1>
+        <p class="tagline">Register as Manager or Billing Staff (requires Admin approval)</p>
+      </div>
+    </div>
+
+    <!-- Success Box -->
+    <div *ngIf="success" class="success-box">
+      <div class="success-icon">✓</div>
+      <h2>Registration Submitted!</h2>
+      <p>{{ successMessage }}</p>
+      <div class="staff-id-box">
+        <strong>Your {{ registeredRole }} ID:</strong>
+        <div class="staff-id">{{ generatedCode }}</div>
+      </div>
+      <p class="redirect-message">Once Admin approves your account, you can log in with your email/username or ID.</p>
+      <button type="button" (click)="goBack()" class="btn-register" style="width: 100%; margin-top: 16px;">
+        Go to Login
+      </button>
+    </div>
+
+    <!-- Registration Form -->
+    <ng-container *ngIf="!success">
+      <form [formGroup]="registerForm" (ngSubmit)="onSubmit()" class="register-form">
+        <div *ngIf="error" class="error-message">{{ error }}</div>
+
+        <!-- Requested Role -->
+        <div class="form-group">
+          <label>Select Role</label>
+          <div class="role-toggle">
+            <button
+              type="button"
+              class="role-pill"
+              [class.active]="registerForm.get('role')?.value === 'Manager'"
+              (click)="onRoleChange('Manager')">
+              👔 Manager
+            </button>
+            <button
+              type="button"
+              class="role-pill"
+              [class.active]="registerForm.get('role')?.value === 'Staff'"
+              (click)="onRoleChange('Staff')">
+              🧾 Billing Staff
+            </button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="fullName">Full Name</label>
+            <input type="text" id="fullName" formControlName="fullName" placeholder="Enter full name" class="form-input"
+              [class.error]="submitted && registerForm.get('fullName')?.invalid" />
+            <span *ngIf="submitted && registerForm.get('fullName')?.invalid" class="error-text">
+              Full name is required (min 3 characters)
+            </span>
+          </div>
+
+          <div class="form-group">
+            <label for="mobileNumber">Mobile Number</label>
+            <input type="text" id="mobileNumber" formControlName="mobileNumber" placeholder="10-digit mobile" class="form-input"
+              [class.error]="submitted && registerForm.get('mobileNumber')?.invalid" />
+            <span *ngIf="submitted && registerForm.get('mobileNumber')?.invalid" class="error-text">
+              Valid 10-digit mobile number required
+            </span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="email">Email Address</label>
+            <input type="email" id="email" formControlName="email" placeholder="name@example.com" class="form-input"
+              [class.error]="submitted && registerForm.get('email')?.invalid" />
+            <span *ngIf="submitted && registerForm.get('email')?.invalid" class="error-text">
+              Valid email is required
+            </span>
+          </div>
+
+          <div class="form-group">
+            <label for="username">Username</label>
+            <input type="text" id="username" formControlName="username" placeholder="Choose username" class="form-input"
+              [class.error]="submitted && registerForm.get('username')?.invalid" />
+            <span *ngIf="submitted && registerForm.get('username')?.invalid" class="error-text">
+              Username required (min 4 characters)
+            </span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="departmentOrDesignation">
+            {{ registerForm.get('role')?.value === 'Manager' ? 'Department' : 'Designation' }}
+          </label>
+          <select id="departmentOrDesignation" formControlName="departmentOrDesignation" class="form-input">
+            <ng-container *ngIf="registerForm.get('role')?.value === 'Manager'">
+              <option *ngFor="let dept of managerDepartments" [value]="dept">{{ dept }}</option>
+            </ng-container>
+            <ng-container *ngIf="registerForm.get('role')?.value !== 'Manager'">
+              <option *ngFor="let des of staffDesignations" [value]="des">{{ des }}</option>
+            </ng-container>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="address">Address</label>
+          <textarea id="address" formControlName="address" placeholder="Enter residential/store address" class="form-input" rows="2"
+            [class.error]="submitted && registerForm.get('address')?.invalid"></textarea>
+          <span *ngIf="submitted && registerForm.get('address')?.invalid" class="error-text">
+            Address is required
+          </span>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="password">Password</label>
+            <div class="password-wrapper">
+              <input [type]="showPassword ? 'text' : 'password'" id="password" formControlName="password"
+                placeholder="Min 6 characters" class="form-input"
+                [class.error]="submitted && registerForm.get('password')?.invalid" />
+              <button type="button" (click)="togglePasswordVisibility('password')" class="toggle-password">
+                {{ showPassword ? '👁️' : '👁️‍🗨️' }}
+              </button>
+            </div>
+            <span *ngIf="submitted && registerForm.get('password')?.invalid" class="error-text">
+              Min 6 characters required
+            </span>
+          </div>
+
+          <div class="form-group">
+            <label for="confirmPassword">Confirm Password</label>
+            <div class="password-wrapper">
+              <input [type]="showConfirmPassword ? 'text' : 'password'" id="confirmPassword" formControlName="confirmPassword"
+                placeholder="Re-enter password" class="form-input"
+                [class.error]="submitted && (registerForm.get('confirmPassword')?.invalid || registerForm.hasError('passwordMismatch'))" />
+              <button type="button" (click)="togglePasswordVisibility('confirm')" class="toggle-password">
+                {{ showConfirmPassword ? '👁️' : '👁️‍🗨️' }}
+              </button>
+            </div>
+            <span *ngIf="submitted && registerForm.hasError('passwordMismatch')" class="error-text">
+              Passwords do not match
+            </span>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-register" [disabled]="loading">
+          <span *ngIf="!loading">Submit {{ registerForm.get('role')?.value === 'Manager' ? 'Manager' : 'Billing Staff' }} Request</span>
+          <span *ngIf="loading"><span class="spinner"></span> Submitting...</span>
+        </button>
+
+        <div class="login-link">
+          <p>Already approved? <a routerLink="/login">Sign in here</a></p>
+        </div>
+      </form>
+    </ng-container>
+  </div>
+
+  <div class="register-decoration">
+    <div class="decoration-shape shape-1"></div>
+    <div class="decoration-shape shape-2"></div>
+    <div class="decoration-text">
+      <h3>Join InventoryPro</h3>
+      <p>Register as a Manager or Billing Staff member. Admin reviews and approves all requests securely.</p>
+      <ul class="features">
+        <li>✓ Role-based secure access</li>
+        <li>✓ Real-time inventory & stock tracking</li>
+        <li>✓ Fast POS billing & invoicing</li>
+      </ul>
+    </div>
+  </div>
+</div>

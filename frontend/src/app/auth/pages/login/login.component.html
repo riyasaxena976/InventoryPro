@@ -1,0 +1,123 @@
+<div class="login-container">
+  <button type="button" class="floating-theme-btn" (click)="toggleTheme()">
+    {{ isDark ? '☀️ Light' : '🌙 Dark' }}
+  </button>
+
+  <div class="login-wrapper">
+    <div class="login-header">
+      <div class="logo">📊</div>
+      <h1>InventoryPro</h1>
+      <p class="tagline">Manage. Track. Grow.</p>
+    </div>
+
+    <!-- Role Selection -->
+    <ng-container *ngIf="!selectedRole">
+      <div class="role-selection">
+        <h2>Select Your Role</h2>
+        <div class="role-options">
+          <button
+            *ngFor="let role of roles"
+            (click)="selectRole(role.id)"
+            class="role-card"
+            type="button">
+            <div class="role-icon">{{ role.icon }}</div>
+            <div class="role-name">{{ role.name }}</div>
+            <div class="role-desc">{{ role.desc }}</div>
+          </button>
+        </div>
+        <p class="role-hint">Select your role to proceed with login</p>
+
+        <div class="registration-link">
+          <p>New Manager or Billing Staff?
+            <a routerLink="/register">Register here</a>
+          </p>
+        </div>
+      </div>
+    </ng-container>
+
+    <!-- Login Form -->
+    <ng-container *ngIf="selectedRole">
+      <div class="login-form-wrapper">
+        <div class="role-header">
+          <button (click)="selectRole('')" class="back-btn" type="button">←</button>
+          <h2>{{ selectedRole === 'Staff' ? 'Billing Staff' : selectedRole }} Login</h2>
+        </div>
+
+        <form [formGroup]="loginForm" (ngSubmit)="onSubmit()" class="login-form">
+          <div *ngIf="error" class="error-message">{{ error }}</div>
+
+          <div class="form-group">
+            <label for="identifier">
+              <span *ngIf="selectedRole === 'Staff'">Email, Username, or Staff ID</span>
+              <span *ngIf="selectedRole === 'Manager'">Email, Username, or Manager ID</span>
+              <span *ngIf="selectedRole === 'Admin'">Email or Username</span>
+            </label>
+            <input
+              type="text"
+              id="identifier"
+              formControlName="identifier"
+              placeholder="Enter email, username, or ID"
+              class="form-input"
+              [class.error]="submitted && loginForm.get('identifier')?.invalid"
+            />
+            <span *ngIf="submitted && loginForm.get('identifier')?.invalid" class="error-text">
+              This field is required
+            </span>
+          </div>
+
+          <div class="form-group">
+            <label for="password">Password</label>
+            <div class="password-wrapper">
+              <input
+                [type]="showPassword ? 'text' : 'password'"
+                id="password"
+                formControlName="password"
+                placeholder="Enter your password"
+                class="form-input"
+                [class.error]="submitted && loginForm.get('password')?.invalid"
+              />
+              <button
+                type="button"
+                (click)="togglePasswordVisibility()"
+                class="toggle-password">
+                {{ showPassword ? '👁️' : '👁️‍🗨️' }}
+              </button>
+            </div>
+            <span *ngIf="submitted && loginForm.get('password')?.invalid" class="error-text">
+              Password is required (min 6 characters)
+            </span>
+          </div>
+
+          <button type="submit" class="btn-login" [disabled]="loading">
+            <span *ngIf="!loading">Sign In</span>
+            <span *ngIf="loading"><span class="spinner"></span> Signing in...</span>
+          </button>
+
+          <button
+            *ngIf="selectedRole === 'Manager' || selectedRole === 'Staff'"
+            type="button"
+            (click)="fillDemoCredentials()"
+            class="btn-demo">
+            Use Demo {{ selectedRole }} Account
+          </button>
+        </form>
+
+        <div *ngIf="selectedRole === 'Manager' || selectedRole === 'Staff'" class="registration-link">
+          <p>New {{ selectedRole === 'Manager' ? 'Manager' : 'Billing Staff' }}?
+            <a [routerLink]="['/register']" [queryParams]="{ role: selectedRole }">Register here</a>
+          </p>
+        </div>
+      </div>
+    </ng-container>
+  </div>
+
+  <!-- Right Side Decoration -->
+  <div class="login-decoration">
+    <div class="decoration-shape shape-1"></div>
+    <div class="decoration-shape shape-2"></div>
+    <div class="decoration-text">
+      <h3>Welcome to InventoryPro</h3>
+      <p>Complete retail inventory, role-based access, POS billing, and financial analytics</p>
+    </div>
+  </div>
+</div>
