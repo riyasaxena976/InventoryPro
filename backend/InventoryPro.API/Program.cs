@@ -7,6 +7,7 @@ using System.Text;
 using InventoryPro.API.Hubs;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddUserSecrets<Program>();
 
 // Ensure wwwroot exists for static images and product uploads
 var webRootPath = Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
