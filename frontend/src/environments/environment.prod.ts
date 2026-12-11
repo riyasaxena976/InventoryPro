@@ -1,4 +1,6 @@
 export const environment = {
   production: true,
-  apiUrl: 'http://localhost:5000/api'
+  apiUrl: (globalThis as typeof globalThis & {
+    INVENTORYPRO_API_URL?: string;
+  }).INVENTORYPRO_API_URL || '/api'
 };

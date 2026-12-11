@@ -179,7 +179,7 @@ public class InventoryProDbContext : DbContext
             entity.HasKey(e => e.SaleId);
             entity.Property(e => e.InvoiceNumber).IsRequired();
             entity.HasIndex(e => e.InvoiceNumber).IsUnique();
-            entity.HasIndex(e => e.ClientRequestId).IsUnique().HasFilter("[ClientRequestId] IS NOT NULL");
+            entity.HasIndex(e => e.ClientRequestId).IsUnique().HasFilter("\"ClientRequestId\" IS NOT NULL");
             entity.Property(e => e.SubTotal).HasPrecision(18, 2);
             entity.Property(e => e.DiscountAmount).HasPrecision(18, 2);
             entity.Property(e => e.TaxAmount).HasPrecision(18, 2);

@@ -27,12 +27,17 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAngular", corsBuilder =>
     {
+        var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
         corsBuilder.SetIsOriginAllowed(origin =>
             {
-                if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
-                    return false;
-                return uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                       uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase);
+                if (allowedOrigins.Length == 0)
+                {
+                    if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                        return false;
+                    return uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+                           uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase);
+                }
+                return allowedOrigins.Any(allowed => origin.Equals(allowed.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
             })
             .AllowAnyMethod()
             .AllowAnyHeader()
@@ -41,12 +46,28 @@ builder.Services.AddCors(options =>
 });
 
 // Database
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException(
+        "ConnectionStrings:DefaultConnection is required. Set it with the ConnectionStrings__DefaultConnection environment variable.");
+}
+
 builder.Services.AddDbContext<InventoryProDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseNpgsql(connectionString, npgsql =>
+    {
+        npgsql.MigrationsAssembly(typeof(InventoryProDbContext).Assembly.FullName);
+        npgsql.EnableRetryOnFailure(5, TimeSpan.FromSeconds(10), null);
+    }));
 
 // JWT Configuration
 var jwtSettings = builder.Configuration.GetSection("JwtSettings");
 var secretKey = jwtSettings["SecretKey"];
+if (string.IsNullOrWhiteSpace(secretKey) || secretKey.Length < 32)
+{
+    throw new InvalidOperationException(
+        "JwtSettings:SecretKey is required and must contain at least 32 characters. Set JwtSettings__SecretKey as an environment variable.");
+}
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -108,5 +129,11 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<NotificationHub>("/hubs/notifications");
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "healthy",
+    databaseProvider = "PostgreSQL",
+    timestamp = DateTime.UtcNow
+}));
 
 app.Run();
