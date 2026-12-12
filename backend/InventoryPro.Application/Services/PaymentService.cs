@@ -16,36 +16,41 @@ public class PaymentService : IPaymentService
         _context = context;
     }
 
-    public async Task<SaleResponseDto> ProcessBillingAsync(CreateSaleDto createSaleDto, Guid createdBy)
+   public async Task<SaleResponseDto> ProcessBillingAsync(CreateSaleDto createSaleDto, Guid createdBy)
+{
+    if (createSaleDto.Items == null || createSaleDto.Items.Count == 0)
+        return new SaleResponseDto { Success = false, Message = "Cart cannot be empty." };
+
+    var strategy = _context.Database.CreateExecutionStrategy();
+
+    try
     {
-        if (createSaleDto.Items == null || createSaleDto.Items.Count == 0)
-            return new SaleResponseDto { Success = false, Message = "Cart cannot be empty." };
-
-        // Idempotency check to prevent duplicate stock deduction
-        if (!string.IsNullOrWhiteSpace(createSaleDto.ClientRequestId))
+        return await strategy.ExecuteAsync(async () =>
         {
-            var existingSale = await _context.Sales
-                .FirstOrDefaultAsync(s => s.ClientRequestId == createSaleDto.ClientRequestId);
-            if (existingSale != null)
+            if (!string.IsNullOrWhiteSpace(createSaleDto.ClientRequestId))
             {
-                var existingInvoice = await GetInvoiceAsync(existingSale.InvoiceNumber);
-                return new SaleResponseDto
+                var existingSale = await _context.Sales
+                    .FirstOrDefaultAsync(s => s.ClientRequestId == createSaleDto.ClientRequestId);
+
+                if (existingSale != null)
                 {
-                    Success = true,
-                    Message = "Sale already processed.",
-                    Invoice = existingInvoice
-                };
+                    var existingInvoice = await GetInvoiceAsync(existingSale.InvoiceNumber);
+                    return new SaleResponseDto
+                    {
+                        Success = true,
+                        Message = "Sale already processed.",
+                        Invoice = existingInvoice
+                    };
+                }
             }
-        }
 
-        using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
 
-        try
-        {
             var now = DateTime.UtcNow;
 
-            // Find or create customer
             Customer? customer = null;
+
             if (createSaleDto.CustomerId.HasValue && createSaleDto.CustomerId.Value != Guid.Empty)
                 customer = await _context.Customers.FindAsync(createSaleDto.CustomerId.Value);
 
@@ -80,7 +85,6 @@ public class PaymentService : IPaymentService
                 }
             }
 
-            // Load active discounts to compute accurate item & bill discounts server-side
             var activeDiscounts = await _context.Discounts
                 .Include(d => d.DiscountProducts)
                 .Include(d => d.DiscountCategories)
@@ -88,7 +92,6 @@ public class PaymentService : IPaymentService
                             (d.UsageLimit == null || d.UsedCount < d.UsageLimit))
                 .ToListAsync();
 
-            // Merge duplicate product lines in cart so stock validation is exact
             var groupedItems = createSaleDto.Items
                 .GroupBy(i => i.ProductId)
                 .Select(g => new { ProductId = g.Key, Quantity = g.Sum(x => x.Quantity) })
@@ -120,12 +123,10 @@ public class PaymentService : IPaymentService
 
                 productMap[product.ProductId] = product;
 
-                // Always fetch the latest selling price from database
                 var unitPrice = product.SellingPrice;
                 var lineSubtotal = reqItem.Quantity * unitPrice;
-
-                // Best product/category-level active discount
                 decimal bestItemDiscount = 0;
+
                 foreach (var d in activeDiscounts)
                 {
                     var appliesToItem =
@@ -156,11 +157,10 @@ public class PaymentService : IPaymentService
                     Quantity = reqItem.Quantity,
                     UnitPrice = unitPrice,
                     DiscountAmount = bestItemDiscount,
-                    TaxAmount = 0, // Selling Price is MRP-bounded retail price
+                    TaxAmount = 0,
                     LineTotal = lineTotal
                 });
 
-                // Atomic stock deduction
                 var previousStock = product.CurrentStock;
                 product.CurrentStock -= reqItem.Quantity;
                 product.UpdatedAt = now;
@@ -180,11 +180,9 @@ public class PaymentService : IPaymentService
                 });
             }
 
-            // Apply bill-level Admin discount if selected or eligible
             decimal billDiscountAmount = 0;
             string? appliedDiscountName = null;
             Guid? appliedDiscountId = null;
-
             var afterItemDiscounts = Math.Max(0, subtotal - itemDiscountsTotal);
 
             if (createSaleDto.AppliedDiscountId.HasValue)
@@ -209,8 +207,8 @@ public class PaymentService : IPaymentService
             }
             else
             {
-                // Auto-pick best active EntireBill discount if none explicitly chosen
                 Discount? bestBillOffer = null;
+
                 foreach (var d in activeDiscounts.Where(d => d.DiscountScope == "EntireBill"))
                 {
                     if (d.MinimumBillAmount.HasValue && afterItemDiscounts < d.MinimumBillAmount.Value)
@@ -311,17 +309,17 @@ public class PaymentService : IPaymentService
                     Items = invoiceDto?.Items ?? new List<SaleItemDetailDto>()
                 }
             };
-        }
-        catch (Exception ex)
-        {
-            await transaction.RollbackAsync();
-            return new SaleResponseDto
-            {
-                Success = false,
-                Message = $"Error processing sale: {ex.Message}"
-            };
-        }
+        });
     }
+    catch (Exception ex)
+    {
+        return new SaleResponseDto
+        {
+            Success = false,
+            Message = $"Error processing sale: {ex.Message}"
+        };
+    }
+}
 
     public async Task<InvoiceDto?> GetInvoiceAsync(string invoiceNumber)
     {
@@ -438,11 +436,18 @@ public class PaymentService : IPaymentService
         });
     }
 
-    public async Task<(bool success, string message)> CancelSaleAsync(Guid saleId, Guid cancelledBy, string reason)
+   public async Task<(bool success, string message)> CancelSaleAsync(
+    Guid saleId, Guid cancelledBy, string reason)
+{
+    var strategy = _context.Database.CreateExecutionStrategy();
+
+    try
     {
-        using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        try
+        return await strategy.ExecuteAsync(async () =>
         {
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+
             var sale = await _context.Sales
                 .Include(s => s.SaleItems)
                 .FirstOrDefaultAsync(s => s.SaleId == saleId);
@@ -459,7 +464,9 @@ public class PaymentService : IPaymentService
             {
                 foreach (var item in sale.SaleItems)
                 {
-                    var product = await _context.Products.FirstOrDefaultAsync(p => p.ProductId == item.ProductId);
+                    var product = await _context.Products
+                        .FirstOrDefaultAsync(p => p.ProductId == item.ProductId);
+
                     if (product != null)
                     {
                         var prev = product.CurrentStock;
@@ -487,20 +494,22 @@ public class PaymentService : IPaymentService
             sale.PaymentStatus = "Refunded";
             sale.CancelledBy = cancelledBy;
             sale.CancelledAt = now;
-            sale.CancellationReason = string.IsNullOrWhiteSpace(reason) ? "Approved Cancellation" : reason.Trim();
+            sale.CancellationReason = string.IsNullOrWhiteSpace(reason)
+                ? "Approved Cancellation"
+                : reason.Trim();
             sale.UpdatedAt = now;
 
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
             return (true, "Invoice cancelled/refunded and stock restored successfully.");
-        }
-        catch (Exception ex)
-        {
-            await transaction.RollbackAsync();
-            return (false, $"Failed to cancel invoice: {ex.Message}");
-        }
+        });
     }
+    catch (Exception ex)
+    {
+        return (false, $"Failed to cancel invoice: {ex.Message}");
+    }
+}
 
     public async Task<bool> GenerateQRCodeAsync(decimal amount)
     {
