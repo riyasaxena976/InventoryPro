@@ -28,28 +28,46 @@ public static class DatabaseSeeder
     {
         var now = DateTime.UtcNow;
 
-        // 1. Seed single Admin account if not exists
-        var adminEmail = (configuration["AdminAccount:Email"] ?? "admin@inventorypro.com").Trim().ToLowerInvariant();
-        var adminUser = await context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == adminEmail && !u.IsDeleted);
-        if (adminUser == null)
-        {
-            adminUser = new User
-            {
-                UserId = Guid.NewGuid(),
-                FullName = configuration["AdminAccount:FullName"] ?? "System Administrator",
-                Email = adminEmail,
-                Username = configuration["AdminAccount:Username"] ?? "admin",
-                MobileNumber = "9876543210",
-                PasswordHash = hashPassword(configuration["AdminAccount:Password"] ?? "Admin@123456"),
-                Role = "Admin",
-                AccountStatus = "Active",
-                CreatedAt = now,
-                UpdatedAt = now,
-                IsDeleted = false
-            };
-            context.Users.Add(adminUser);
-            await context.SaveChangesAsync();
-        }
+        // 1. Seed or explicitly reset single Admin account
+var adminEmail = (configuration["AdminAccount:Email"] ?? "admin@inventorypro.com")
+    .Trim().ToLowerInvariant();
+
+var adminUser = await context.Users.FirstOrDefaultAsync(
+    u => u.Email.ToLower() == adminEmail && !u.IsDeleted);
+
+if (adminUser == null)
+{
+    adminUser = new User
+    {
+        UserId = Guid.NewGuid(),
+        FullName = configuration["AdminAccount:FullName"] ?? "System Administrator",
+        Email = adminEmail,
+        Username = configuration["AdminAccount:Username"] ?? "admin",
+        MobileNumber = "9876543210",
+        PasswordHash = hashPassword(configuration["AdminAccount:Password"] ?? "Admin@123456"),
+        Role = "Admin",
+        AccountStatus = "Active",
+        CreatedAt = now,
+        UpdatedAt = now,
+        IsDeleted = false
+    };
+
+    context.Users.Add(adminUser);
+    await context.SaveChangesAsync();
+}
+else if (bool.TryParse(configuration["AdminAccount:ResetPassword"], out var resetPassword)
+         && resetPassword)
+{
+    var newPassword = configuration["AdminAccount:Password"];
+
+    if (string.IsNullOrWhiteSpace(newPassword))
+        throw new InvalidOperationException("AdminAccount:Password is required for password reset.");
+
+    adminUser.PasswordHash = hashPassword(newPassword);
+    adminUser.UpdatedAt = now;
+
+    await context.SaveChangesAsync();
+}
 
         // Ensure default ShopSettings exist
         if (!await context.ShopSettings.AnyAsync())
