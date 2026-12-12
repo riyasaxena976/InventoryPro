@@ -23,4 +23,4 @@ ENV ASPNETCORE_HTTP_PORTS=10000
 
 EXPOSE 10000
 
-ENTRYPOINT ["dotnet", "InventoryPro.API.dll"]
+ENTRYPOINT ["dotnet", "InventoryPro.API.dll", "--urls", "http://0.0.0.0:10000"]
