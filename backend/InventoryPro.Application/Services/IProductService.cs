@@ -20,5 +20,10 @@ public interface IProductService
     Task<ProductDto> UpdateProductAsync(UpdateProductDto dto, Guid updatedBy);
     Task<bool> DeleteProductAsync(Guid productId);
     Task<bool> UpdateStockAsync(Guid productId, int quantityChange, string reason, Guid updatedBy = default, string? transactionType = null, string? referenceNumber = null);
-    Task<IEnumerable<StockMovementDto>> GetStockMovementsAsync(Guid? productId = null, int count = 200);
+    Task<IEnumerable<StockMovementDto>> GetStockMovementsAsync(
+        Guid? productId = null,
+        int count = 200,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
+        string? transactionType = null);
 }

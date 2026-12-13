@@ -467,14 +467,45 @@ public class ProductService : IProductService
         return true;
     }
 
-    public async Task<IEnumerable<StockMovementDto>> GetStockMovementsAsync(Guid? productId = null, int count = 200)
+    public async Task<IEnumerable<StockMovementDto>> GetStockMovementsAsync(
+        Guid? productId = null,
+        int count = 200,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
+        string? transactionType = null)
     {
+        count = Math.Clamp(count, 1, 1000);
+
         var query = _context.StockMovements
             .AsNoTracking()
             .AsQueryable();
 
         if (productId.HasValue)
             query = query.Where(sm => sm.ProductId == productId.Value);
+
+        if (fromDate.HasValue)
+        {
+            var fromUtc = fromDate.Value.Kind == DateTimeKind.Local
+                ? fromDate.Value.ToUniversalTime().Date
+                : fromDate.Value.Date;
+            var fromBound = new DateTime(fromUtc.Year, fromUtc.Month, fromUtc.Day, 0, 0, 0, DateTimeKind.Utc);
+            query = query.Where(sm => sm.CreatedAt >= fromBound);
+        }
+
+        if (toDate.HasValue)
+        {
+            var toUtc = toDate.Value.Kind == DateTimeKind.Local
+                ? toDate.Value.ToUniversalTime().Date
+                : toDate.Value.Date;
+            var toExclusive = new DateTime(toUtc.Year, toUtc.Month, toUtc.Day, 0, 0, 0, DateTimeKind.Utc).AddDays(1);
+            query = query.Where(sm => sm.CreatedAt < toExclusive);
+        }
+
+        if (!string.IsNullOrWhiteSpace(transactionType) && !string.Equals(transactionType.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var typeLower = transactionType.Trim().ToLowerInvariant();
+            query = query.Where(sm => sm.TransactionType.ToLower() == typeLower);
+        }
 
         var movements = await query
             .OrderByDescending(sm => sm.CreatedAt)

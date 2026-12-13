@@ -25,12 +25,20 @@ public class DashboardController : ControllerBase
     [HttpGet("stats")]
     public async Task<IActionResult> GetDashboardStats()
     {
-        var role = User.FindFirst(ClaimTypes.Role)?.Value;
-        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        Guid.TryParse(userIdStr, out var userId);
+        try
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value;
+            var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            Guid.TryParse(userIdStr, out var userId);
 
-        var stats = await _dashboardService.GetDashboardStatsAsync(userId, role);
-        return Ok(stats);
+            var stats = await _dashboardService.GetDashboardStatsAsync(userId, role);
+            return Ok(stats);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Dashboard stats API failed.");
+            return StatusCode(500, new { message = "Failed to load dashboard statistics." });
+        }
     }
 
     [HttpGet("sales-chart")]
@@ -58,39 +66,79 @@ public class DashboardController : ControllerBase
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetTopSellingProducts([FromQuery] int topCount = 5)
     {
-        var products = await _dashboardService.GetTopSellingProductsAsync(topCount);
-        return Ok(products);
+        try
+        {
+            var products = await _dashboardService.GetTopSellingProductsAsync(topCount);
+            return Ok(products);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Top selling products API failed. Requested topCount: {TopCount}", topCount);
+            return StatusCode(500, new { message = "Failed to load top-selling products." });
+        }
     }
 
     [HttpGet("recent-transactions")]
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetRecentTransactions([FromQuery] int count = 10)
     {
-        var transactions = await _dashboardService.GetRecentTransactionsAsync(count);
-        return Ok(transactions);
+        try
+        {
+            var transactions = await _dashboardService.GetRecentTransactionsAsync(count);
+            return Ok(transactions);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Recent transactions API failed. Requested count: {Count}", count);
+            return StatusCode(500, new { message = "Failed to load recent transactions." });
+        }
     }
 
     [HttpGet("low-stock")]
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetLowStockProducts()
     {
-        var products = await _dashboardService.GetLowStockProductsAsync();
-        return Ok(products);
+        try
+        {
+            var products = await _dashboardService.GetLowStockProductsAsync();
+            return Ok(products);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Low stock products API failed.");
+            return StatusCode(500, new { message = "Failed to load low-stock products." });
+        }
     }
 
     [HttpGet("out-of-stock")]
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetOutOfStockProducts()
     {
-        var products = await _dashboardService.GetOutOfStockProductsAsync();
-        return Ok(products);
+        try
+        {
+            var products = await _dashboardService.GetOutOfStockProductsAsync();
+            return Ok(products);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Out of stock products API failed.");
+            return StatusCode(500, new { message = "Failed to load out-of-stock products." });
+        }
     }
 
     [HttpGet("category-summary")]
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetCategoryStockSummary()
     {
-        var summary = await _dashboardService.GetCategoryStockSummaryAsync();
-        return Ok(summary);
+        try
+        {
+            var summary = await _dashboardService.GetCategoryStockSummaryAsync();
+            return Ok(summary);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Category stock summary API failed.");
+            return StatusCode(500, new { message = "Failed to load category stock summary." });
+        }
     }
 }

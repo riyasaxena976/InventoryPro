@@ -13,11 +13,16 @@ public class ProductsController : ControllerBase
 {
     private readonly IProductService _productService;
     private readonly IWebHostEnvironment _env;
+    private readonly ILogger<ProductsController> _logger;
 
-    public ProductsController(IProductService productService, IWebHostEnvironment env)
+    public ProductsController(
+        IProductService productService,
+        IWebHostEnvironment env,
+        ILogger<ProductsController> logger)
     {
         _productService = productService;
         _env = env;
+        _logger = logger;
     }
 
     [HttpGet]
@@ -102,24 +107,53 @@ public class ProductsController : ControllerBase
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetLowStockProducts()
     {
-        var products = await _productService.GetLowStockProductsAsync();
-        return Ok(products);
+        try
+        {
+            var products = await _productService.GetLowStockProductsAsync();
+            return Ok(products);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Products low-stock API failed.");
+            return StatusCode(500, new { message = "Failed to load low-stock products." });
+        }
     }
 
     [HttpGet("out-of-stock")]
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetOutOfStockProducts()
     {
-        var products = await _productService.GetOutOfStockProductsAsync();
-        return Ok(products);
+        try
+        {
+            var products = await _productService.GetOutOfStockProductsAsync();
+            return Ok(products);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Products out-of-stock API failed.");
+            return StatusCode(500, new { message = "Failed to load out-of-stock products." });
+        }
     }
 
     [HttpGet("stock-movements")]
     [Authorize(Roles = "Admin,Manager")]
-    public async Task<IActionResult> GetStockMovements([FromQuery] Guid? productId = null, [FromQuery] int count = 200)
+    public async Task<IActionResult> GetStockMovements(
+        [FromQuery] Guid? productId = null,
+        [FromQuery] int count = 200,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null,
+        [FromQuery] string? transactionType = null)
     {
-        var movements = await _productService.GetStockMovementsAsync(productId, count);
-        return Ok(movements);
+        try
+        {
+            var movements = await _productService.GetStockMovementsAsync(productId, count, fromDate, toDate, transactionType);
+            return Ok(movements);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Stock movements API failed.");
+            return StatusCode(500, new { message = "Failed to load stock movements." });
+        }
     }
 
     [HttpPost("upload-image")]

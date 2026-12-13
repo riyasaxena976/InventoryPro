@@ -3,6 +3,15 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { BehaviorSubject, Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
+import {
+  CategoryStockSummary,
+  DashboardStats,
+  LowStockProduct,
+  RecentTransaction,
+  SalesChartPoint,
+  StockMovementItem,
+  TopSellingProduct
+} from '../models/dashboard.models';
 
 @Injectable({
   providedIn: 'root'
@@ -27,38 +36,38 @@ export class ApiService {
   }
 
   // Dashboard
-  getDashboardStats(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/stats`);
+  getDashboardStats(): Observable<DashboardStats> {
+    return this.http.get<DashboardStats>(`${this.apiUrl}/dashboard/stats`);
   }
 
-  getSalesChartData(months: number = 6): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/sales-chart`, {
+  getSalesChartData(months: number = 6): Observable<SalesChartPoint[]> {
+    return this.http.get<SalesChartPoint[]>(`${this.apiUrl}/dashboard/sales-chart`, {
       params: new HttpParams().set('months', months.toString())
     });
   }
 
-  getTopSellingProducts(topCount: number = 5): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/top-selling-products`, {
+  getTopSellingProducts(topCount: number = 5): Observable<TopSellingProduct[]> {
+    return this.http.get<TopSellingProduct[]>(`${this.apiUrl}/dashboard/top-selling-products`, {
       params: new HttpParams().set('topCount', topCount.toString())
     });
   }
 
-  getRecentTransactions(count: number = 10): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/recent-transactions`, {
+  getRecentTransactions(count: number = 10): Observable<RecentTransaction[]> {
+    return this.http.get<RecentTransaction[]>(`${this.apiUrl}/dashboard/recent-transactions`, {
       params: new HttpParams().set('count', count.toString())
     });
   }
 
-  getDashboardLowStockProducts(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/low-stock`);
+  getDashboardLowStockProducts(): Observable<LowStockProduct[]> {
+    return this.http.get<LowStockProduct[]>(`${this.apiUrl}/dashboard/low-stock`);
   }
 
-  getDashboardOutOfStockProducts(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/out-of-stock`);
+  getDashboardOutOfStockProducts(): Observable<LowStockProduct[]> {
+    return this.http.get<LowStockProduct[]>(`${this.apiUrl}/dashboard/out-of-stock`);
   }
 
-  getCategoryStockSummary(): Observable<any> {
-    return this.http.get(`${this.apiUrl}/dashboard/category-summary`);
+  getCategoryStockSummary(): Observable<CategoryStockSummary[]> {
+    return this.http.get<CategoryStockSummary[]>(`${this.apiUrl}/dashboard/category-summary`);
   }
 
   // Categories
@@ -129,10 +138,19 @@ export class ApiService {
     return this.http.get(`${this.apiUrl}/products/out-of-stock`);
   }
 
-  getStockMovements(productId?: string, count: number = 200): Observable<any> {
+  getStockMovements(
+    productId?: string,
+    count: number = 200,
+    filters?: { fromDate?: string; toDate?: string; transactionType?: string }
+  ): Observable<StockMovementItem[]> {
     let params = new HttpParams().set('count', count.toString());
     if (productId) params = params.set('productId', productId);
-    return this.http.get(`${this.apiUrl}/products/stock-movements`, { params });
+    if (filters?.fromDate) params = params.set('fromDate', filters.fromDate);
+    if (filters?.toDate) params = params.set('toDate', filters.toDate);
+    if (filters?.transactionType && filters.transactionType !== 'all') {
+      params = params.set('transactionType', filters.transactionType);
+    }
+    return this.http.get<StockMovementItem[]>(`${this.apiUrl}/products/stock-movements`, { params });
   }
 
   uploadProductImage(file: File): Observable<any> {

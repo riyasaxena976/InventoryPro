@@ -1,13 +1,24 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
-import { forkJoin } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
+import {
+  CategoryStockSummary,
+  DashboardStats,
+  LowStockProduct,
+  RecentTransaction,
+  SalesChartPoint,
+  StockMovementItem,
+  TopSellingProduct,
+  createSectionState,
+  loadSection
+} from '../../../core/models/dashboard.models';
 
 @Component({
   selector: 'app-manager-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [CommonModule, FormsModule, RouterModule],
   template: `
     <div class="dashboard">
       <div class="page-header">
@@ -16,12 +27,24 @@ import { ApiService } from '../../../core/services/api.service';
           <p class="subtitle">Manage products, categories, brands, stock levels, and track store sales</p>
         </div>
         <div class="quick-links">
+          <button type="button" class="btn btn-secondary btn-sm" (click)="loadAll()">↻ Refresh</button>
           <a routerLink="/manager/products" class="btn btn-primary btn-sm">+ Manage Products</a>
           <a routerLink="/manager/inventory" class="btn btn-secondary btn-sm">View Low/Out Stock</a>
+          <a routerLink="/manager/billing-history" class="btn btn-secondary btn-sm">Billing History</a>
         </div>
       </div>
 
-      <div class="stats-grid" *ngIf="stats">
+      <!-- KPI Cards -->
+      <div *ngIf="statsState.loading" class="card text-center mb-3">
+        <span class="spinner"></span> Loading Manager dashboard statistics...
+      </div>
+
+      <div *ngIf="statsState.error" class="alert alert-error section-alert">
+        <span>{{ statsState.error }}</span>
+        <button type="button" class="btn btn-sm btn-outline" (click)="loadStats()">Retry</button>
+      </div>
+
+      <div class="stats-grid" *ngIf="!statsState.loading && !statsState.error && statsState.data as stats">
         <div class="stat-card">
           <div class="stat-icon">📦</div>
           <div class="stat-content">
@@ -36,7 +59,16 @@ import { ApiService } from '../../../core/services/api.service';
           <div class="stat-content">
             <h3>Total Stock</h3>
             <p class="stat-value">{{ stats.totalStock | number }}</p>
-            <small>Total units in inventory</small>
+            <small>Retail Val: ₹{{ stats.inventoryRetailValue | number: '1.0-0' }}</small>
+          </div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-icon">💰</div>
+          <div class="stat-content">
+            <h3>Sales &amp; Revenue</h3>
+            <p class="stat-value">₹{{ stats.totalSales | number: '1.2-2' }}</p>
+            <small>Today: ₹{{ stats.todayRevenue | number: '1.2-2' }} • Month: ₹{{ stats.monthlyRevenue | number: '1.2-2' }} ({{ stats.totalBills }} bills)</small>
           </div>
         </div>
 
@@ -57,67 +89,301 @@ import { ApiService } from '../../../core/services/api.service';
             <small>Needs immediate restock</small>
           </div>
         </div>
+      </div>
 
-        <div class="stat-card">
-          <div class="stat-icon">💰</div>
-          <div class="stat-content">
-            <h3>Sales Overview</h3>
-            <p class="stat-value">₹{{ stats.totalSales | number: '1.2-2' }}</p>
-            <small>Today: ₹{{ stats.todayRevenue | number: '1.2-2' }} ({{ stats.totalBills }} bills)</small>
+      <!-- Sales Chart & Category Stock Summary -->
+      <div class="dashboard-grid mt-3">
+        <div class="card">
+          <div class="card-head">
+            <h3>Store Sales &amp; Profit Chart</h3>
+            <select class="compact-select" [(ngModel)]="chartMonths" (ngModelChange)="loadSalesChart()">
+              <option [ngValue]="6">Last 6 Months</option>
+              <option [ngValue]="12">Last 12 Months</option>
+            </select>
           </div>
+
+          <div *ngIf="chartState.loading" class="section-loading">
+            <span class="spinner"></span> Loading sales chart...
+          </div>
+
+          <div *ngIf="chartState.error" class="alert alert-error section-alert">
+            <span>{{ chartState.error }}</span>
+            <button type="button" class="btn btn-sm btn-outline" (click)="loadSalesChart()">Retry</button>
+          </div>
+
+          <ng-container *ngIf="!chartState.loading && !chartState.error">
+            <div class="bar-chart" *ngIf="chartState.data.length; else noChart"
+              [style.gridTemplateColumns]="'repeat(' + chartState.data.length + ', minmax(40px, 1fr))'">
+              <div class="bar-col" *ngFor="let item of chartState.data">
+                <div class="bars-pair">
+                  <div class="bar sales-bar" [style.height.%]="getBarPercent(item.sales)"
+                    [title]="item.period + ' Sales: ₹' + (item.sales | number:'1.2-2')"></div>
+                  <div class="bar profit-bar" [style.height.%]="getBarPercent(item.profit)"
+                    [title]="item.period + ' Profit: ₹' + (item.profit | number:'1.2-2')"></div>
+                </div>
+                <span class="bar-label">{{ item.period }}</span>
+                <span class="bar-val">₹{{ item.sales | number: '1.0-0' }}</span>
+              </div>
+            </div>
+            <div class="chart-legend" *ngIf="chartState.data.length">
+              <span><i class="dot sales"></i> Sales</span>
+              <span><i class="dot profit"></i> Profit</span>
+            </div>
+            <ng-template #noChart>
+              <p class="muted-empty">No sales chart data available.</p>
+            </ng-template>
+          </ng-container>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Category-Wise Stock Summary</h3>
+            <a routerLink="/manager/categories" class="link-sm">Categories →</a>
+          </div>
+
+          <div *ngIf="categoryState.loading" class="section-loading">
+            <span class="spinner"></span> Loading category stock summary...
+          </div>
+
+          <div *ngIf="categoryState.error" class="alert alert-error section-alert">
+            <span>{{ categoryState.error }}</span>
+            <button type="button" class="btn btn-sm btn-outline" (click)="loadCategorySummary()">Retry</button>
+          </div>
+
+          <ng-container *ngIf="!categoryState.loading && !categoryState.error">
+            <div class="cat-chart" *ngIf="categoryState.data.length; else noCats">
+              <div class="cat-bar-row" *ngFor="let c of categoryState.data">
+                <div class="cat-bar-head">
+                  <strong>{{ c.categoryName }} <small>({{ c.productCount }} items)</small></strong>
+                  <span>₹{{ c.stockRetailValue | number: '1.0-0' }} ({{ c.totalStock | number }} units)</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" [style.width.%]="getCatPercent(c.stockRetailValue)"></div>
+                </div>
+              </div>
+            </div>
+            <ng-template #noCats>
+              <p class="muted-empty">No active categories found.</p>
+            </ng-template>
+          </ng-container>
         </div>
       </div>
 
-      <div class="dashboard-grid mt-3" *ngIf="stats">
+      <!-- Top-Selling Products & Recent Transactions -->
+      <div class="dashboard-grid mt-3">
         <div class="card">
           <div class="card-head">
-            <h3>Low Stock Alerts</h3>
-            <a routerLink="/manager/inventory" class="link-sm">Inventory →</a>
+            <h3>Top-Selling Products</h3>
+            <a routerLink="/manager/products" class="link-sm">Products →</a>
           </div>
-          <div class="alert-list" *ngIf="lowStock.length; else healthy">
-            <div class="alert-item" *ngFor="let p of lowStock.slice(0, 8)">
-              <div>
-                <strong>{{ p.productName }}</strong>
-                <small>{{ p.productCode }} • {{ p.brand }}</small>
-              </div>
-              <span class="badge badge-warning">{{ p.currentStock }} left</span>
+
+          <div *ngIf="topProductsState.loading" class="section-loading">
+            <span class="spinner"></span> Loading top-selling products...
+          </div>
+
+          <div *ngIf="topProductsState.error" class="alert alert-error section-alert">
+            <span>{{ topProductsState.error }}</span>
+            <button type="button" class="btn btn-sm btn-outline" (click)="loadTopSellingProducts()">Retry</button>
+          </div>
+
+          <ng-container *ngIf="!topProductsState.loading && !topProductsState.error">
+            <div class="table-responsive" *ngIf="topProductsState.data.length; else noTop">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Product</th>
+                    <th>Brand</th>
+                    <th>Sold</th>
+                    <th>Revenue</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr *ngFor="let p of topProductsState.data">
+                    <td><strong>{{ p.productCode }}</strong></td>
+                    <td>{{ p.productName }}</td>
+                    <td>{{ p.brand }}</td>
+                    <td><span class="badge badge-info">{{ p.totalSold }}</span></td>
+                    <td><strong>₹{{ p.revenue | number: '1.2-2' }}</strong></td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </div>
-          <ng-template #healthy>
-            <p class="muted-empty">No low stock products.</p>
-          </ng-template>
+            <ng-template #noTop>
+              <p class="muted-empty">No product sales recorded yet.</p>
+            </ng-template>
+          </ng-container>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h3>Recent Stock Movements</h3>
-            <a routerLink="/manager/products" class="link-sm">Products →</a>
+            <h3>Recent Transactions</h3>
+            <a routerLink="/manager/billing-history" class="link-sm">Billing History →</a>
           </div>
-          <div class="alert-list" *ngIf="movements.length; else noMoves">
-            <div class="alert-item" *ngFor="let m of movements.slice(0, 8)">
-              <div>
-                <strong>{{ m.productName }}</strong>
-                <small>{{ m.reason }} • {{ m.createdAt | date: 'dd/MM HH:mm' }}</small>
-              </div>
-              <span class="badge" [class.badge-success]="m.quantityChanged > 0" [class.badge-danger]="m.quantityChanged < 0">
-                {{ m.quantityChanged > 0 ? '+' + m.quantityChanged : m.quantityChanged }} ({{ m.newQuantity }})
-              </span>
+
+          <div *ngIf="recentTxState.loading" class="section-loading">
+            <span class="spinner"></span> Loading recent transactions...
+          </div>
+
+          <div *ngIf="recentTxState.error" class="alert alert-error section-alert">
+            <span>{{ recentTxState.error }}</span>
+            <button type="button" class="btn btn-sm btn-outline" (click)="loadRecentTransactions()">Retry</button>
+          </div>
+
+          <ng-container *ngIf="!recentTxState.loading && !recentTxState.error">
+            <div class="table-responsive" *ngIf="recentTxState.data.length; else noTx">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Details</th>
+                    <th>Date</th>
+                    <th>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr *ngFor="let t of recentTxState.data">
+                    <td>
+                      <span class="badge" [class.badge-success]="t.transactionType === 'Sale'" [class.badge-danger]="t.transactionType !== 'Sale'">
+                        {{ t.transactionType }}
+                      </span>
+                    </td>
+                    <td>{{ t.description }}</td>
+                    <td>{{ t.transactionDate | date: 'dd/MM/yyyy hh:mm a' }}</td>
+                    <td><strong>₹{{ t.amount | number: '1.2-2' }}</strong></td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
+            <ng-template #noTx>
+              <p class="muted-empty">No recent transactions recorded.</p>
+            </ng-template>
+          </ng-container>
+        </div>
+      </div>
+
+      <!-- Low Stock & Out of Stock Alerts -->
+      <div class="dashboard-grid mt-3">
+        <div class="card">
+          <div class="card-head">
+            <h3>Low Stock Alerts ({{ lowStockState.data.length }})</h3>
+            <a routerLink="/manager/inventory" class="link-sm">Inventory →</a>
+          </div>
+
+          <div *ngIf="lowStockState.loading" class="section-loading">
+            <span class="spinner"></span> Loading low-stock alerts...
+          </div>
+
+          <div *ngIf="lowStockState.error" class="alert alert-error section-alert">
+            <span>{{ lowStockState.error }}</span>
+            <button type="button" class="btn btn-sm btn-outline" (click)="loadLowStock()">Retry</button>
+          </div>
+
+          <ng-container *ngIf="!lowStockState.loading && !lowStockState.error">
+            <div class="alert-list" *ngIf="lowStockState.data.length; else healthy">
+              <div class="alert-item" *ngFor="let p of lowStockState.data.slice(0, 8)">
+                <div>
+                  <strong>{{ p.productName }}</strong>
+                  <small>{{ p.productCode }} • {{ p.brand }} (Min: {{ p.minimumStockLevel }})</small>
+                </div>
+                <span class="badge badge-warning">{{ p.currentStock }} left</span>
+              </div>
+            </div>
+            <ng-template #healthy>
+              <p class="muted-empty">No low stock products.</p>
+            </ng-template>
+          </ng-container>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Out of Stock Alerts ({{ outOfStockState.data.length }})</h3>
+            <a routerLink="/manager/inventory" class="link-sm">Inventory →</a>
+          </div>
+
+          <div *ngIf="outOfStockState.loading" class="section-loading">
+            <span class="spinner"></span> Loading out-of-stock products...
+          </div>
+
+          <div *ngIf="outOfStockState.error" class="alert alert-error section-alert">
+            <span>{{ outOfStockState.error }}</span>
+            <button type="button" class="btn btn-sm btn-outline" (click)="loadOutOfStock()">Retry</button>
+          </div>
+
+          <ng-container *ngIf="!outOfStockState.loading && !outOfStockState.error">
+            <div class="alert-list" *ngIf="outOfStockState.data.length; else noOut">
+              <div class="alert-item" *ngFor="let p of outOfStockState.data.slice(0, 8)">
+                <div>
+                  <strong>{{ p.productName }}</strong>
+                  <small>{{ p.productCode }} • {{ p.brand }}</small>
+                </div>
+                <span class="badge badge-danger">0 (Out of Stock)</span>
+              </div>
+            </div>
+            <ng-template #noOut>
+              <p class="muted-empty">No out of stock products.</p>
+            </ng-template>
+          </ng-container>
+        </div>
+      </div>
+
+      <!-- Recent Stock Movements (Relevant Stock Reports) -->
+      <div class="card mt-3">
+        <div class="card-head">
+          <h3>Recent Stock Movements</h3>
+          <a routerLink="/manager/products" class="link-sm">Update Stock →</a>
+        </div>
+
+        <div *ngIf="movementsState.loading" class="section-loading">
+          <span class="spinner"></span> Loading stock movements...
+        </div>
+
+        <div *ngIf="movementsState.error" class="alert alert-error section-alert">
+          <span>{{ movementsState.error }}</span>
+          <button type="button" class="btn btn-sm btn-outline" (click)="loadMovements()">Retry</button>
+        </div>
+
+        <ng-container *ngIf="!movementsState.loading && !movementsState.error">
+          <div class="table-responsive" *ngIf="movementsState.data.length; else noMoves">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date &amp; Time</th>
+                  <th>Product</th>
+                  <th>Type</th>
+                  <th>Prev</th>
+                  <th>Change</th>
+                  <th>New Stock</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let m of movementsState.data">
+                  <td>{{ m.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+                  <td><strong>{{ m.productName }}</strong> ({{ m.productCode }})</td>
+                  <td><span class="badge badge-info">{{ m.transactionType }}</span></td>
+                  <td>{{ m.previousQuantity }}</td>
+                  <td>
+                    <strong [style.color]="m.quantityChanged >= 0 ? 'var(--success)' : 'var(--danger)'">
+                      {{ m.quantityChanged >= 0 ? '+' + m.quantityChanged : m.quantityChanged }}
+                    </strong>
+                  </td>
+                  <td><strong>{{ m.newQuantity }}</strong></td>
+                  <td>{{ m.reason }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
           <ng-template #noMoves>
             <p class="muted-empty">No recent stock movements.</p>
           </ng-template>
-        </div>
-      </div>
-
-      <div class="card text-center" *ngIf="!stats">
-        <span class="spinner"></span> Loading Manager dashboard...
+        </ng-container>
       </div>
     </div>
   `,
   styles: [`
     .dashboard { max-width: 1360px; margin: 0 auto; }
-    .quick-links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .quick-links { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -134,6 +400,7 @@ import { ApiService } from '../../../core/services/api.service';
       box-shadow: var(--shadow-sm);
       .stat-icon { font-size: 30px; }
       .stat-content {
+        min-width: 0;
         h3 { font-size: 13px; color: var(--text-muted); margin: 0 0 4px; }
         .stat-value { font-size: 22px; font-weight: 700; color: var(--text-heading); margin: 0; }
         .stat-value.warn { color: var(--warning); }
@@ -143,17 +410,94 @@ import { ApiService } from '../../../core/services/api.service';
     }
     .dashboard-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
       gap: 18px;
     }
     .card-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
       margin-bottom: 14px;
       h3 { margin: 0; }
     }
-    .link-sm { color: var(--primary-blue); font-size: 13px; font-weight: 600; text-decoration: none; }
+    .compact-select {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      color: var(--text-main);
+      font-size: 12px;
+      font-family: inherit;
+    }
+    .link-sm { color: var(--primary-blue); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+    .section-loading { display: flex; align-items: center; gap: 10px; padding: 20px; color: var(--text-muted); font-size: 13px; }
+    .section-alert { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .bar-chart {
+      display: grid;
+      gap: 10px;
+      height: 190px;
+      align-items: end;
+      padding: 12px 4px 0;
+      border-bottom: 1px solid var(--border-color);
+      overflow-x: auto;
+    }
+    .bar-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100%;
+      justify-content: flex-end;
+    }
+    .bars-pair {
+      display: flex;
+      gap: 4px;
+      align-items: flex-end;
+      height: 130px;
+      width: 100%;
+      justify-content: center;
+    }
+    .bar {
+      width: 14px;
+      min-height: 4px;
+      border-radius: 4px 4px 0 0;
+      transition: height 0.3s ease;
+    }
+    .sales-bar { background: var(--primary-blue); }
+    .profit-bar { background: var(--success); }
+    .bar-label { font-size: 11px; color: var(--text-muted); margin-top: 6px; white-space: nowrap; }
+    .bar-val { font-size: 10.5px; color: var(--text-heading); font-weight: 600; }
+    .chart-legend {
+      display: flex;
+      gap: 16px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+      .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+      .dot.sales { background: var(--primary-blue); }
+      .dot.profit { background: var(--success); }
+    }
+    .cat-chart { display: flex; flex-direction: column; gap: 10px; max-height: 250px; overflow-y: auto; }
+    .cat-bar-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      margin-bottom: 4px;
+      strong { color: var(--text-heading); small { color: var(--text-muted); font-weight: 400; } }
+      span { color: var(--text-muted); white-space: nowrap; }
+    }
+    .progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg-surface-alt);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--navy-800), var(--primary-blue));
+    }
     .alert-list { display: flex; flex-direction: column; gap: 10px; }
     .alert-item {
       display: flex;
@@ -171,21 +515,121 @@ import { ApiService } from '../../../core/services/api.service';
   `]
 })
 export class DashboardComponent implements OnInit {
-  stats: any;
-  lowStock: any[] = [];
-  movements: any[] = [];
+  statsState = createSectionState<DashboardStats | null>(null);
+  chartState = createSectionState<SalesChartPoint[]>([]);
+  categoryState = createSectionState<CategoryStockSummary[]>([]);
+  topProductsState = createSectionState<TopSellingProduct[]>([]);
+  recentTxState = createSectionState<RecentTransaction[]>([]);
+  lowStockState = createSectionState<LowStockProduct[]>([]);
+  outOfStockState = createSectionState<LowStockProduct[]>([]);
+  movementsState = createSectionState<StockMovementItem[]>([]);
+
+  chartMonths = 6;
+  maxChartValue = 1;
+  maxCatValue = 1;
 
   constructor(private apiService: ApiService) {}
 
   ngOnInit(): void {
-    forkJoin({
-      stats: this.apiService.getDashboardStats(),
-      low: this.apiService.getDashboardLowStockProducts(),
-      moves: this.apiService.getStockMovements(undefined, 10)
-    }).subscribe(res => {
-      this.stats = res.stats;
-      this.lowStock = res.low || [];
-      this.movements = res.moves || [];
-    });
+    this.loadAll();
+  }
+
+  loadAll(): void {
+    this.loadStats();
+    this.loadSalesChart();
+    this.loadCategorySummary();
+    this.loadTopSellingProducts();
+    this.loadRecentTransactions();
+    this.loadLowStock();
+    this.loadOutOfStock();
+    this.loadMovements();
+  }
+
+  loadStats(): void {
+    loadSection(
+      this.apiService.getDashboardStats(),
+      this.statsState,
+      'Failed to load Manager dashboard statistics.',
+      null
+    );
+  }
+
+  loadSalesChart(): void {
+    loadSection(
+      this.apiService.getSalesChartData(this.chartMonths),
+      this.chartState,
+      'Failed to load sales chart data.',
+      [],
+      (rows) => {
+        this.maxChartValue = Math.max(1, ...rows.map(x => Math.max(x.sales || 0, x.profit || 0)));
+      }
+    );
+  }
+
+  loadCategorySummary(): void {
+    loadSection(
+      this.apiService.getCategoryStockSummary(),
+      this.categoryState,
+      'Failed to load category stock summary.',
+      [],
+      (rows) => {
+        this.maxCatValue = Math.max(1, ...rows.map(c => c.stockRetailValue || 0));
+      }
+    );
+  }
+
+  loadTopSellingProducts(): void {
+    loadSection(
+      this.apiService.getTopSellingProducts(5),
+      this.topProductsState,
+      'Failed to load top-selling products.',
+      []
+    );
+  }
+
+  loadRecentTransactions(): void {
+    loadSection(
+      this.apiService.getRecentTransactions(10),
+      this.recentTxState,
+      'Failed to load recent transactions.',
+      []
+    );
+  }
+
+  loadLowStock(): void {
+    loadSection(
+      this.apiService.getDashboardLowStockProducts(),
+      this.lowStockState,
+      'Failed to load low-stock products.',
+      []
+    );
+  }
+
+  loadOutOfStock(): void {
+    loadSection(
+      this.apiService.getDashboardOutOfStockProducts(),
+      this.outOfStockState,
+      'Failed to load out-of-stock products.',
+      []
+    );
+  }
+
+  loadMovements(): void {
+    loadSection(
+      this.apiService.getStockMovements(undefined, 10),
+      this.movementsState,
+      'Failed to load recent stock movements.',
+      []
+    );
+  }
+
+  getBarPercent(val: number): number {
+    if (!val || this.maxChartValue <= 0) return 4;
+    return Math.max(6, Math.round((val / this.maxChartValue) * 100));
+  }
+
+  getCatPercent(val: number): number {
+    if (!val || this.maxCatValue <= 0) return 2;
+    return Math.max(4, Math.round((val / this.maxCatValue) * 100));
   }
 }

@@ -15,9 +15,9 @@ public class DashboardService : IDashboardService
 
     public async Task<DashboardStatsDto> GetDashboardStatsAsync(Guid? userId = null, string? role = null)
     {
-        var today = DateTime.UtcNow.Date;
-        var monthStart = new DateTime(today.Year, today.Month, 1);
         var now = DateTime.UtcNow;
+        var today = new DateTime(now.Year, now.Month, now.Day, 0, 0, 0, DateTimeKind.Utc);
+        var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 
         // Single SQL-side aggregate over active products (zero entity materialization)
         var prodAgg = await _context.Products
@@ -49,8 +49,14 @@ public class DashboardService : IDashboardService
             .AsNoTracking()
             .Where(s => s.SaleStatus != "Refunded" && s.SaleStatus != "Cancelled");
 
-        if (role == "Staff" && userId.HasValue)
-            salesBase = salesBase.Where(s => s.CreatedBy == userId.Value);
+        var isStaff = string.Equals(role, "Staff", StringComparison.OrdinalIgnoreCase);
+        if (isStaff)
+        {
+            if (!userId.HasValue || userId.Value == Guid.Empty)
+                salesBase = salesBase.Where(_ => false);
+            else
+                salesBase = salesBase.Where(s => s.CreatedBy == userId.Value);
+        }
 
         var salesAgg = await salesBase
             .GroupBy(_ => 1)
@@ -69,7 +75,7 @@ public class DashboardService : IDashboardService
         var todayRevenue = salesAgg?.TodayRevenue ?? 0m;
         var monthlyRevenue = salesAgg?.MonthlyRevenue ?? 0m;
 
-        if (role == "Staff")
+        if (isStaff)
         {
             return new DashboardStatsDto
             {
@@ -84,20 +90,16 @@ public class DashboardService : IDashboardService
 
         var totalBrands = await _context.Brands.AsNoTracking().CountAsync(b => b.IsActive);
 
-        // SQL-side profit aggregate (no SaleItems graph loaded into memory)
-        var itemsAgg = await _context.SaleItems
+        // Flat SQL-side profit aggregate (avoids correlated subquery & entity materialization)
+        var rawMargin = await _context.SaleItems
             .AsNoTracking()
-            .Where(si => si.Sale != null && si.Sale.SaleStatus != "Refunded" && si.Sale.SaleStatus != "Cancelled")
-            .GroupBy(_ => 1)
-            .Select(g => new
-            {
-                RawMargin = g.Sum(si => (si.UnitPrice - (si.Product != null ? si.Product.PurchasePrice : 0m)) * si.Quantity),
-                ItemDiscounts = g.Sum(si => si.DiscountAmount)
-            })
-            .FirstOrDefaultAsync();
+            .Where(si => si.Sale != null &&
+                         si.Product != null &&
+                         si.Sale.SaleStatus != "Refunded" &&
+                         si.Sale.SaleStatus != "Cancelled")
+            .SumAsync(si => (si.UnitPrice - si.Product!.PurchasePrice) * si.Quantity);
 
         var totalBillDiscount = salesAgg?.TotalDiscount ?? 0m;
-        var rawMargin = itemsAgg?.RawMargin ?? 0m;
         var grossProfit = Math.Max(0m, rawMargin - totalBillDiscount);
 
         var monthlyExpenses = await _context.Expenses
@@ -160,73 +162,66 @@ public class DashboardService : IDashboardService
         months = Math.Clamp(months, 1, 24);
 
         var now = DateTime.UtcNow;
-        var anchor = new DateTime(now.Year, now.Month, 1).AddMonths(-(months - 1));
+        var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var anchor = currentMonthStart.AddMonths(-(months - 1));
 
-        var sales = await _context.Sales
+        var salesByMonth = (await _context.Sales
             .AsNoTracking()
             .Where(s => s.SaleDate >= anchor &&
                         s.SaleStatus != "Refunded" &&
                         s.SaleStatus != "Cancelled")
-            .Select(s => new
+            .GroupBy(s => new { s.SaleDate.Year, s.SaleDate.Month })
+            .Select(g => new
             {
-                s.SaleDate,
-                s.GrandTotal,
-                s.DiscountAmount
+                g.Key.Year,
+                g.Key.Month,
+                Total = g.Sum(s => s.GrandTotal),
+                Discounts = g.Sum(s => s.DiscountAmount)
             })
-            .ToListAsync();
+            .ToListAsync())
+            .ToDictionary(x => (x.Year, x.Month));
 
-        var saleItems = await _context.SaleItems
+        var profitByMonth = (await _context.SaleItems
             .AsNoTracking()
             .Where(si => si.Sale != null &&
+                         si.Product != null &&
                          si.Sale.SaleDate >= anchor &&
                          si.Sale.SaleStatus != "Refunded" &&
                          si.Sale.SaleStatus != "Cancelled")
             .Select(si => new
             {
-                si.Sale!.SaleDate,
-                si.UnitPrice,
-                si.Quantity,
-                PurchasePrice = si.Product != null ? si.Product.PurchasePrice : 0m
+                si.Sale!.SaleDate.Year,
+                si.Sale!.SaleDate.Month,
+                Margin = (si.UnitPrice - si.Product!.PurchasePrice) * si.Quantity
             })
-            .ToListAsync();
-
-        var purchases = await _context.PurchaseOrders
-            .AsNoTracking()
-            .Where(po => po.CreatedAt >= anchor)
-            .Select(po => new
+            .GroupBy(x => new { x.Year, x.Month })
+            .Select(g => new
             {
-                po.CreatedAt,
-                po.GrandTotal
+                g.Key.Year,
+                g.Key.Month,
+                Margin = g.Sum(x => x.Margin)
             })
-            .ToListAsync();
+            .ToListAsync())
+            .ToDictionary(x => (x.Year, x.Month), x => x.Margin);
 
-        var salesByMonth = sales
-            .GroupBy(s => new { s.SaleDate.Year, s.SaleDate.Month })
-            .ToDictionary(
-                g => (g.Key.Year, g.Key.Month),
-                g => new
-                {
-                    Total = g.Sum(x => x.GrandTotal),
-                    Discounts = g.Sum(x => x.DiscountAmount)
-                });
-
-        var profitByMonth = saleItems
-            .GroupBy(s => new { s.SaleDate.Year, s.SaleDate.Month })
-            .ToDictionary(
-                g => (g.Key.Year, g.Key.Month),
-                g => g.Sum(x => (x.UnitPrice - x.PurchasePrice) * x.Quantity));
-
-        var purchasesByMonth = purchases
-            .GroupBy(p => new { p.CreatedAt.Year, p.CreatedAt.Month })
-            .ToDictionary(
-                g => (g.Key.Year, g.Key.Month),
-                g => g.Sum(x => x.GrandTotal));
+        var purchasesByMonth = (await _context.PurchaseOrders
+            .AsNoTracking()
+            .Where(po => po.CreatedAt >= anchor && po.OrderStatus != "Cancelled")
+            .GroupBy(po => new { po.CreatedAt.Year, po.CreatedAt.Month })
+            .Select(g => new
+            {
+                g.Key.Year,
+                g.Key.Month,
+                Total = g.Sum(po => po.GrandTotal)
+            })
+            .ToListAsync())
+            .ToDictionary(x => (x.Year, x.Month), x => x.Total);
 
         var chartData = new List<SalesChartDataDto>(months);
 
         for (int i = months - 1; i >= 0; i--)
         {
-            var monthStart = new DateTime(now.Year, now.Month, 1).AddMonths(-i);
+            var monthStart = currentMonthStart.AddMonths(-i);
             var key = (monthStart.Year, monthStart.Month);
 
             salesByMonth.TryGetValue(key, out var saleEntry);
@@ -237,18 +232,24 @@ public class DashboardService : IDashboardService
             {
                 Period = monthStart.ToString("MMM yyyy"),
                 Sales = saleEntry?.Total ?? 0m,
-                Profit = Math.Max(0m, (monthlyMargin - (saleEntry?.Discounts ?? 0m))),
+                Profit = Math.Max(0m, monthlyMargin - (saleEntry?.Discounts ?? 0m)),
                 Purchase = monthlyPurchase
             });
         }
 
         return chartData;
     }
+
     public async Task<IEnumerable<TopSellingProductDto>> GetTopSellingProductsAsync(int topCount = 5)
     {
+        topCount = Math.Clamp(topCount, 1, 100);
+
         return await _context.SaleItems
             .AsNoTracking()
-            .Where(si => si.Sale != null && si.Sale.SaleStatus != "Refunded" && si.Sale.SaleStatus != "Cancelled")
+            .Where(si => si.Sale != null &&
+                         si.Product != null &&
+                         si.Sale.SaleStatus != "Refunded" &&
+                         si.Sale.SaleStatus != "Cancelled")
             .GroupBy(si => new { si.ProductId, si.Product!.ProductCode, si.Product!.ProductName, si.Product!.Brand })
             .Select(g => new TopSellingProductDto
             {
@@ -260,12 +261,15 @@ public class DashboardService : IDashboardService
                 Revenue = g.Sum(si => si.LineTotal)
             })
             .OrderByDescending(p => p.TotalSold)
+            .ThenByDescending(p => p.Revenue)
             .Take(topCount)
             .ToListAsync();
     }
 
     public async Task<IEnumerable<RecentTransactionDto>> GetRecentTransactionsAsync(int count = 10)
     {
+        count = Math.Clamp(count, 1, 100);
+
         return await _context.Sales
             .AsNoTracking()
             .OrderByDescending(s => s.SaleDate)
@@ -273,7 +277,7 @@ public class DashboardService : IDashboardService
             .Select(s => new RecentTransactionDto
             {
                 TransactionId = s.SaleId,
-                TransactionType = s.SaleStatus == "Refunded" ? "Refund" : "Sale",
+                TransactionType = s.SaleStatus == "Refunded" ? "Refund" : (s.SaleStatus == "Cancelled" ? "Cancelled" : "Sale"),
                 Description = $"{s.SaleStatus} - Invoice #{s.InvoiceNumber} ({s.PaymentMethod})",
                 Amount = s.GrandTotal,
                 TransactionDate = s.SaleDate
@@ -283,9 +287,11 @@ public class DashboardService : IDashboardService
 
     public async Task<IEnumerable<LowStockProductDto>> GetLowStockProductsAsync()
     {
-        var low = await _context.Products
+        return await _context.Products
             .AsNoTracking()
             .Where(p => p.CurrentStock > 0 && p.CurrentStock <= p.MinimumStockLevel && !p.IsDeleted && p.IsActive)
+            .OrderBy(p => p.CurrentStock)
+            .ThenBy(p => p.ProductName)
             .Select(p => new LowStockProductDto
             {
                 ProductId = p.ProductId,
@@ -293,18 +299,22 @@ public class DashboardService : IDashboardService
                 ProductName = p.ProductName,
                 SKU = p.SKU,
                 Brand = p.Brand,
+                CategoryName = p.Category != null ? p.Category.CategoryName : string.Empty,
+                Unit = p.Unit,
+                PurchasePrice = p.PurchasePrice,
+                SellingPrice = p.SellingPrice,
                 CurrentStock = p.CurrentStock,
                 MinimumStockLevel = p.MinimumStockLevel
             })
             .ToListAsync();
-        return low.OrderBy(p => p.CurrentStock).ThenBy(p => p.ProductName);
     }
 
     public async Task<IEnumerable<LowStockProductDto>> GetOutOfStockProductsAsync()
     {
-        var outItems = await _context.Products
+        return await _context.Products
             .AsNoTracking()
             .Where(p => p.CurrentStock == 0 && !p.IsDeleted && p.IsActive)
+            .OrderBy(p => p.ProductName)
             .Select(p => new LowStockProductDto
             {
                 ProductId = p.ProductId,
@@ -312,11 +322,14 @@ public class DashboardService : IDashboardService
                 ProductName = p.ProductName,
                 SKU = p.SKU,
                 Brand = p.Brand,
+                CategoryName = p.Category != null ? p.Category.CategoryName : string.Empty,
+                Unit = p.Unit,
+                PurchasePrice = p.PurchasePrice,
+                SellingPrice = p.SellingPrice,
                 CurrentStock = p.CurrentStock,
                 MinimumStockLevel = p.MinimumStockLevel
             })
             .ToListAsync();
-        return outItems.OrderBy(p => p.ProductName);
     }
 
     public async Task<IEnumerable<CategoryStockSummaryDto>> GetCategoryStockSummaryAsync()
