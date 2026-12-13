@@ -157,59 +157,93 @@ public class DashboardService : IDashboardService
 
     public async Task<IEnumerable<SalesChartDataDto>> GetSalesChartDataAsync(int months = 6)
     {
-        var anchor = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1).AddMonths(-(months - 1));
+        months = Math.Clamp(months, 1, 24);
 
-        var salesByMonth = await _context.Sales
-            .AsNoTracking()
-            .Where(s => s.SaleStatus != "Refunded" && s.SaleStatus != "Cancelled" && s.SaleDate >= anchor)
-            .GroupBy(s => new { s.SaleDate.Year, s.SaleDate.Month })
-            .Select(g => new { g.Key.Year, g.Key.Month, Total = g.Sum(s => s.GrandTotal), Discounts = g.Sum(s => s.DiscountAmount) })
-            .ToListAsync();
+        var now = DateTime.UtcNow;
+        var anchor = new DateTime(now.Year, now.Month, 1).AddMonths(-(months - 1));
 
-        var profitByMonth = await _context.SaleItems
+        var sales = await _context.Sales
             .AsNoTracking()
-            .Where(si => si.Sale != null && si.Sale.SaleStatus != "Refunded" && si.Sale.SaleStatus != "Cancelled" && si.Sale.SaleDate >= anchor)
-            .GroupBy(si => new { si.Sale!.SaleDate.Year, si.Sale!.SaleDate.Month })
-            .Select(g => new
+            .Where(s => s.SaleDate >= anchor &&
+                        s.SaleStatus != "Refunded" &&
+                        s.SaleStatus != "Cancelled")
+            .Select(s => new
             {
-                g.Key.Year,
-                g.Key.Month,
-                Margin = g.Sum(si => (si.UnitPrice - (si.Product != null ? si.Product.PurchasePrice : 0m)) * si.Quantity)
+                s.SaleDate,
+                s.GrandTotal,
+                s.DiscountAmount
             })
             .ToListAsync();
 
-        var purchasesByMonth = await _context.PurchaseOrders
+        var saleItems = await _context.SaleItems
             .AsNoTracking()
-            .Where(po => po.CreatedAt >= anchor)
-            .GroupBy(po => new { po.CreatedAt.Year, po.CreatedAt.Month })
-            .Select(g => new { g.Key.Year, g.Key.Month, Total = g.Sum(po => po.GrandTotal) })
+            .Where(si => si.Sale != null &&
+                         si.Sale.SaleDate >= anchor &&
+                         si.Sale.SaleStatus != "Refunded" &&
+                         si.Sale.SaleStatus != "Cancelled")
+            .Select(si => new
+            {
+                si.Sale!.SaleDate,
+                si.UnitPrice,
+                si.Quantity,
+                PurchasePrice = si.Product != null ? si.Product.PurchasePrice : 0m
+            })
             .ToListAsync();
 
+        var purchases = await _context.PurchaseOrders
+            .AsNoTracking()
+            .Where(po => po.CreatedAt >= anchor)
+            .Select(po => new
+            {
+                po.CreatedAt,
+                po.GrandTotal
+            })
+            .ToListAsync();
+
+        var salesByMonth = sales
+            .GroupBy(s => new { s.SaleDate.Year, s.SaleDate.Month })
+            .ToDictionary(
+                g => (g.Key.Year, g.Key.Month),
+                g => new
+                {
+                    Total = g.Sum(x => x.GrandTotal),
+                    Discounts = g.Sum(x => x.DiscountAmount)
+                });
+
+        var profitByMonth = saleItems
+            .GroupBy(s => new { s.SaleDate.Year, s.SaleDate.Month })
+            .ToDictionary(
+                g => (g.Key.Year, g.Key.Month),
+                g => g.Sum(x => (x.UnitPrice - x.PurchasePrice) * x.Quantity));
+
+        var purchasesByMonth = purchases
+            .GroupBy(p => new { p.CreatedAt.Year, p.CreatedAt.Month })
+            .ToDictionary(
+                g => (g.Key.Year, g.Key.Month),
+                g => g.Sum(x => x.GrandTotal));
+
         var chartData = new List<SalesChartDataDto>(months);
+
         for (int i = months - 1; i >= 0; i--)
         {
-            var date = DateTime.UtcNow.AddMonths(-i);
-            var monthStart = new DateTime(date.Year, date.Month, 1);
+            var monthStart = new DateTime(now.Year, now.Month, 1).AddMonths(-i);
+            var key = (monthStart.Year, monthStart.Month);
 
-            var saleEntry = salesByMonth.FirstOrDefault(x => x.Year == monthStart.Year && x.Month == monthStart.Month);
-            var profitEntry = profitByMonth.FirstOrDefault(x => x.Year == monthStart.Year && x.Month == monthStart.Month);
-            var purchEntry = purchasesByMonth.FirstOrDefault(x => x.Year == monthStart.Year && x.Month == monthStart.Month);
-
-            var monthlySales = saleEntry?.Total ?? 0m;
-            var monthlyProfit = Math.Max(0m, (profitEntry?.Margin ?? 0m) - (saleEntry?.Discounts ?? 0m));
+            salesByMonth.TryGetValue(key, out var saleEntry);
+            profitByMonth.TryGetValue(key, out var monthlyMargin);
+            purchasesByMonth.TryGetValue(key, out var monthlyPurchase);
 
             chartData.Add(new SalesChartDataDto
             {
                 Period = monthStart.ToString("MMM yyyy"),
-                Sales = monthlySales,
-                Profit = monthlyProfit,
-                Purchase = purchEntry?.Total ?? 0m
+                Sales = saleEntry?.Total ?? 0m,
+                Profit = Math.Max(0m, (monthlyMargin - (saleEntry?.Discounts ?? 0m))),
+                Purchase = monthlyPurchase
             });
         }
 
         return chartData;
     }
-
     public async Task<IEnumerable<TopSellingProductDto>> GetTopSellingProductsAsync(int topCount = 5)
     {
         return await _context.SaleItems
