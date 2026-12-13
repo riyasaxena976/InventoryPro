@@ -1,6 +1,7 @@
 using InventoryPro.Application.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using System.Security.Claims;
 
 namespace InventoryPro.API.Controllers;
@@ -11,10 +12,14 @@ namespace InventoryPro.API.Controllers;
 public class DashboardController : ControllerBase
 {
     private readonly IDashboardService _dashboardService;
+    private readonly ILogger<DashboardController> _logger;
 
-    public DashboardController(IDashboardService dashboardService)
+    public DashboardController(
+        IDashboardService dashboardService,
+        ILogger<DashboardController> logger)
     {
         _dashboardService = dashboardService;
+        _logger = logger;
     }
 
     [HttpGet("stats")]
@@ -32,8 +37,21 @@ public class DashboardController : ControllerBase
     [Authorize(Roles = "Admin,Manager")]
     public async Task<IActionResult> GetSalesChartData([FromQuery] int months = 6)
     {
-        var chartData = await _dashboardService.GetSalesChartDataAsync(months);
-        return Ok(chartData);
+        try
+        {
+            var chartData = await _dashboardService.GetSalesChartDataAsync(months);
+            return Ok(chartData);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Sales chart API failed. Requested months: {Months}", months);
+
+            return StatusCode(500, new
+            {
+                message = "Failed to load sales chart."
+            });
+        }
     }
 
     [HttpGet("top-selling-products")]
